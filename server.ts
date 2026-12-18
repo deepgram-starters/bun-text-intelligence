@@ -261,10 +261,12 @@ async function checkAuth(req: Request): Promise<Response | null> {
  * Accepts JSON body with text or url, plus query params for features.
  */
 async function handleAnalysis(req: Request): Promise<Response> {
+  let textUrl: string | undefined;
   try {
     const url = new URL(req.url);
     const body = await req.json();
-    const { text, url: textUrl } = body;
+    const { text } = body;
+    textUrl = body.url;
 
     const headers: Record<string, string> = {
       "content-type": "application/json",
@@ -306,45 +308,8 @@ async function handleAnalysis(req: Request): Promise<Response> {
       }
     }
 
-    // Resolve text content: fetch from URL if needed
-    let textContent: string;
-
-    if (textUrl) {
-      try {
-        const response = await fetch(textUrl);
-        if (!response.ok) {
-          return new Response(
-            JSON.stringify({
-              error: {
-                type: "validation_error",
-                code: "INVALID_URL",
-                message: `Failed to fetch URL: ${response.statusText}`,
-                details: {},
-              },
-            }),
-            { status: 400, headers }
-          );
-        }
-        textContent = await response.text();
-      } catch (e) {
-        return new Response(
-          JSON.stringify({
-            error: {
-              type: "validation_error",
-              code: "INVALID_URL",
-              message: `Failed to fetch URL: ${(e as Error).message}`,
-              details: {},
-            },
-          }),
-          { status: 400, headers }
-        );
-      }
-    } else {
-      textContent = text;
-    }
-
-    // Check for empty text
-    if (!textContent || textContent.trim().length === 0) {
+    // Check for empty text (a URL is fetched by Deepgram, not by this server)
+    if (!textUrl && (!text || text.trim().length === 0)) {
       return new Response(
         JSON.stringify({
           error: {
@@ -395,7 +360,7 @@ async function handleAnalysis(req: Request): Promise<Response> {
     // Call Deepgram API. The v5 SDK returns the result directly and throws on
     // error (handled by the surrounding try/catch → formatErrorResponse).
     const result = await deepgram.read.v1.text.analyze({
-      body: { text: textContent },
+      body: textUrl ? { url: textUrl } : { text },
       ...options,
     });
 
@@ -411,7 +376,7 @@ async function handleAnalysis(req: Request): Promise<Response> {
     // classification — not a generic 500/ANALYSIS_FAILED.
     const statusCode = (err as { statusCode?: number })?.statusCode;
     if (statusCode === 400)
-      return formatErrorResponse(err as Error, 400, "INVALID_TEXT", "processing_error");
+      return formatErrorResponse(err as Error, 400, textUrl ? "INVALID_URL" : "INVALID_TEXT", "processing_error");
     return formatErrorResponse(err as Error);
   }
 }
